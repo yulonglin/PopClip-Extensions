@@ -5,12 +5,12 @@
 // icon: iconify:simple-icons:slack
 // popclip version: 4615
 
-const linkedom = require("linkedom");
-const TurndownService = require("turndown");
+import * as linkedom from "linkedom";
+import TurndownService from "turndown";
 
 // --- Conversion functions ---
 
-function htmlToSlackMrkdwn(html) {
+function htmlToSlackMrkdwn(html: string): string {
   const { document } = linkedom.parseHTML(html);
   const td = new TurndownService({
     headingStyle: "atx",
@@ -18,7 +18,7 @@ function htmlToSlackMrkdwn(html) {
   });
 
   // Disable Turndown's default markdown escaping — we're outputting Slack mrkdwn, not markdown
-  td.escape = (str) => str;
+  td.escape = (str: string) => str;
 
   td.addRule("slackBold", {
     filter: ["strong", "b"],
@@ -66,8 +66,8 @@ function htmlToSlackMrkdwn(html) {
       const text = content.trim().replace(/^\n+/, "").replace(/\n+$/, "");
       const parent = node.parentNode;
       if (parent && parent.nodeName === "OL") {
-        const items = Array.from(parent.children).filter(
-          (n) => n.nodeName === "LI"
+        const items = (Array.from(parent.children) as Element[]).filter(
+          (n) => n.nodeName === "LI",
         );
         const index = items.indexOf(node) + 1;
         return `${index}. ${text}\n`;
@@ -86,51 +86,58 @@ function htmlToSlackMrkdwn(html) {
   return td.turndown(document).trim();
 }
 
-function protectCode(text) {
-  const codeBlocks = [];
+function protectCode(text: string) {
+  const codeBlocks: string[] = [];
   let result = text.replace(/```[\s\S]*?```/g, (match) => {
     codeBlocks.push(match);
-    return `\x00CODEBLOCK${codeBlocks.length - 1}\x00`;
+    return `\uFFFDCODEBLOCK${codeBlocks.length - 1}\uFFFD`;
   });
-  const inlineCode = [];
+  const inlineCode: string[] = [];
   result = result.replace(/`[^`]+`/g, (match) => {
     inlineCode.push(match);
-    return `\x00INLINE${inlineCode.length - 1}\x00`;
+    return `\uFFFDINLINE${inlineCode.length - 1}\uFFFD`;
   });
   return { result, codeBlocks, inlineCode };
 }
 
-function restoreCode(text, codeBlocks, inlineCode) {
+function restoreCode(
+  text: string,
+  codeBlocks: string[],
+  inlineCode: string[],
+): string {
   let result = text.replace(
-    /\x00INLINE(\d+)\x00/g,
-    (_, i) => inlineCode[i]
+    /\uFFFDINLINE(\d+)\uFFFD/g,
+    (_, i) => inlineCode[i],
   );
   result = result.replace(
-    /\x00CODEBLOCK(\d+)\x00/g,
-    (_, i) => codeBlocks[i]
+    /\uFFFDCODEBLOCK(\d+)\uFFFD/g,
+    (_, i) => codeBlocks[i],
   );
   return result;
 }
 
-function markdownToSlackMrkdwn(text) {
+function markdownToSlackMrkdwn(text: string): string {
   let { result, codeBlocks, inlineCode } = protectCode(text);
 
   result = result.replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
   result = result.replace(/\*\*(.+?)\*\*/g, "*$1*");
   result = result.replace(/__(.+?)__/g, "*$1*");
+  // Convert remaining single-* italic to Slack italic (after bold ** → *)
+  result = result.replace(/(?<![*\w])\*([^*\n]+?)\*(?![*\w])/g, "_$1_");
   result = result.replace(/~~(.+?)~~/g, "~$1~");
   result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "<$2|$1>");
-  result = result.replace(/^[\-\*]\s+/gm, "• ");
+  result = result.replace(/^[-*+]\s+/gm, "• ");
 
   return restoreCode(result, codeBlocks, inlineCode);
 }
 
-function slackMrkdwnToMarkdown(text) {
+function slackMrkdwnToMarkdown(text: string): string {
   let { result, codeBlocks, inlineCode } = protectCode(text);
 
   result = result.replace(/<([^|>]+)\|([^>]+)>/g, "[$2]($1)");
   result = result.replace(/<(https?:\/\/[^>]+)>/g, "$1");
   result = result.replace(/(?<!\w)\*([^*\n]+)\*(?!\w)/g, "**$1**");
+  result = result.replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, "*$1*");
   result = result.replace(/(?<!\w)~([^~\n]+)~(?!\w)/g, "~~$1~~");
   result = result.replace(/^•\s+/gm, "- ");
   result = result.replace(/&amp;/g, "&");
